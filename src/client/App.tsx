@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookHeart, Camera, Home, Settings, Smartphone } from 'lucide-react';
+import { BookHeart, Camera, Home, ListChecks, Settings, Smartphone } from 'lucide-react';
 import type { BootstrapPayload, PartnerRole } from '../shared/types.js';
 import { AuthGate } from './components/AuthGate.js';
 import { DailyTab } from './components/DailyTab.js';
@@ -7,11 +7,12 @@ import { HomeTab } from './components/HomeTab.js';
 import { InstallGuideModal } from './components/InstallGuideModal.js';
 import { ReunionTab } from './components/ReunionTab.js';
 import { SettingsDrawer } from './components/SettingsDrawer.js';
+import { WishlistTab } from './components/WishlistTab.js';
 import { api, getStoredPasscode, getStoredRole } from './lib/api.js';
 import { locateAndFetchWeather } from './lib/geoWeather.js';
 import { cacheGet, cacheSet } from './lib/localCache.js';
 
-type TabKey = 'home' | 'daily' | 'reunion';
+type TabKey = 'home' | 'daily' | 'reunion' | 'wishes';
 
 export default function App() {
   const [passcode, setPasscode] = useState<string>(() => getStoredPasscode());
@@ -143,7 +144,7 @@ export default function App() {
       </header>
 
       {/* Active Tab Content */}
-      <main>
+      <main key={tab} className="tab-stage">
         {tab === 'home' && (
           <HomeTab
             myRole={myRole}
@@ -193,23 +194,37 @@ export default function App() {
             onToast={showToast}
           />
         )}
+
+        {tab === 'wishes' && (
+          <WishlistTab
+            myRole={myRole}
+            partners={data.partners}
+            wishes={data.wishes || []}
+            onRefresh={loadBootstrap}
+            onToast={showToast}
+          />
+        )}
       </main>
 
-      {/* Bottom 3-Tab Floating Navigation */}
+      {/* Bottom 4-Tab Floating Navigation */}
       {!wideStudio && (
         <div className="bottom-nav-wrap">
           <nav className="bottom-nav">
             <button className={`nav-item ${tab === 'home' ? 'active' : ''}`} onClick={() => setTab('home')}>
-              <Home size={16} />
+              <Home size={15} />
               小屋
             </button>
             <button className={`nav-item ${tab === 'daily' ? 'active' : ''}`} onClick={() => setTab('daily')}>
-              <Camera size={16} />
+              <Camera size={15} />
               日常
             </button>
             <button className={`nav-item ${tab === 'reunion' ? 'active' : ''}`} onClick={() => setTab('reunion')}>
-              <BookHeart size={16} />
+              <BookHeart size={15} />
               重逢
+            </button>
+            <button className={`nav-item ${tab === 'wishes' ? 'active' : ''}`} onClick={() => setTab('wishes')}>
+              <ListChecks size={15} />
+              心愿
             </button>
           </nav>
         </div>
@@ -223,6 +238,11 @@ export default function App() {
         partners={data.partners}
         onSaved={loadBootstrap}
         onSwitchRole={(r) => setMyRole(r)}
+        onLogout={() => {
+          setPasscode('');
+          setMyRole(null);
+          setData(null);
+        }}
         onToast={showToast}
       />
 

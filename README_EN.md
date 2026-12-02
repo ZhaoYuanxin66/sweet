@@ -6,7 +6,7 @@
     <a href="README.md">简体中文</a> · <strong>English</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.3-E07A5F?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.1.0-E07A5F?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React 19" />
     <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Hono-Dual--Mode-E36002?style=flat-square" alt="Hono" />
@@ -49,6 +49,7 @@
 - **Home Dashboard**: Tracks days together, dynamically switches between next-meetup countdown and days since last meetup, syncs real-time GPS distance & dual-city weather (with a `< 1 km` reunion celebration banner), live status pills, and "Miss You" pokes with Web Push notifications.
 - **Daily Timeline**: Client-side two-tier photo compression (with HEIC fallback) for instant feed loading and full-res lightbox downloads, cross-platform voice notes (`audio/mp4` with 16kHz mono WAV fallback for 100% iOS/Android playback), emoji reactions, and comments.
 - **Freeform Reunion Scrapbook**: Two-level meetup shelf + horizontal scroll-snap multi-page zine. Uses percentage-normalized coordinates on a locked `3:4` canvas so layouts stay pixel-consistent across Android, iPhone, and desktop. Includes reading/edit mode lock, Polaroid/stamp/rounded frames, borderless or note-styled custom text, washi tape & SVG stickers, 5 paper textures, and one-tap auto-tidy layout.
+- **Shared Wishlist**: Minimalist lined-paper wishlist with a smooth progress bar, quick single-line entry, gentle check-off animation with completion dates, and full backup export.
 - **Dual-Mode Portable Backend & Privacy**: Passcode-gated API (SHA-256), IndexedDB local-first caching, one-click full `.zip` backup export, and a unified Hono storage adapter supporting both **Node.js 24 built-in `node:sqlite`** (zero native compilation) and **Cloudflare Workers + D1 + R2** free-tier deployment.
 
 ## Quick Start

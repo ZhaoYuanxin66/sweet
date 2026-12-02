@@ -62,12 +62,13 @@ export function createSweetApp(runtime: AppRuntime): Hono {
   // Bootstrap all initial state in one fast call
   app.get('/api/bootstrap', async (c) => {
     const storage = runtime.getStorage();
-    const [settings, partners, recentPokes, dailyPosts, meetups] = await Promise.all([
+    const [settings, partners, recentPokes, dailyPosts, meetups, wishes] = await Promise.all([
       storage.getSettings(),
       storage.getPartners(),
       storage.listPokes(15),
       storage.listDailyPosts(50),
-      storage.listMeetups()
+      storage.listMeetups(),
+      storage.listWishes()
     ]);
 
     let distanceKm: number | null = null;
@@ -86,6 +87,7 @@ export function createSweetApp(runtime: AppRuntime): Hono {
       recentPokes,
       dailyPosts,
       meetups,
+      wishes,
       distanceKm,
       isReunited: distanceKm !== null && distanceKm < 1.0
     };
@@ -345,6 +347,46 @@ export function createSweetApp(runtime: AppRuntime): Hono {
     const updatedBy: PartnerRole = body.updatedBy === 'her' ? 'her' : 'him';
     const pages = await storage.saveScrapbookPages(c.req.param('id'), body.pages ?? [], updatedBy);
     return c.json({ pages });
+  });
+
+  // Wishes (Simple shared wishlist)
+  app.get('/api/wishes', async (c) => {
+    const storage = runtime.getStorage();
+    const wishes = await storage.listWishes();
+    return c.json({ wishes });
+  });
+
+  app.post('/api/wishes', async (c) => {
+    const storage = runtime.getStorage();
+    const body = (await c.req.json().catch(() => ({}))) as { title?: string; createdBy?: PartnerRole };
+    const title = (body.title ?? '').trim();
+    if (!title) return c.json({ error: '心愿内容不能为空' }, 400);
+    const createdBy: PartnerRole = body.createdBy === 'her' ? 'her' : 'him';
+    const wish = await storage.createWish(title, createdBy);
+
+    const targetRole: PartnerRole = createdBy === 'him' ? 'her' : 'him';
+    const partners = await storage.getPartners();
+    if (runtime.notifyPartner) {
+      await runtime.notifyPartner(storage, targetRole, {
+        title: `${partners[createdBy].nickname} 写下了一个新心愿 ✨`,
+        body: title.slice(0, 48),
+        url: '/'
+      });
+    }
+    return c.json({ wish });
+  });
+
+  app.patch('/api/wishes/:id/toggle', async (c) => {
+    const storage = runtime.getStorage();
+    const wish = await storage.toggleWish(c.req.param('id'));
+    if (!wish) return c.notFound();
+    return c.json({ wish });
+  });
+
+  app.delete('/api/wishes/:id', async (c) => {
+    const storage = runtime.getStorage();
+    await storage.deleteWish(c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   // Web Push subscription registration

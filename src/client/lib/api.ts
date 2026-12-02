@@ -11,7 +11,8 @@ import type {
   PartnerProfile,
   PartnerRole,
   PokeRecord,
-  ScrapbookPage
+  ScrapbookPage,
+  WishItem
 } from '../../shared/types.js';
 
 const PASSCODE_KEY = 'sweet_passcode';
@@ -32,6 +33,11 @@ export function getStoredRole(): PartnerRole | null {
 
 export function setStoredRole(role: PartnerRole): void {
   localStorage.setItem(ROLE_KEY, role);
+}
+
+export function clearAuthSession(): void {
+  localStorage.removeItem(PASSCODE_KEY);
+  localStorage.removeItem(ROLE_KEY);
 }
 
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -179,6 +185,22 @@ export const api = {
     apiFetch<{ ok: boolean }>('/api/push/subscribe', {
       method: 'POST',
       body: JSON.stringify({ role, subscription })
+    }),
+
+  createWish: (title: string, createdBy: PartnerRole) =>
+    apiFetch<{ wish: WishItem }>('/api/wishes', {
+      method: 'POST',
+      body: JSON.stringify({ title, createdBy })
+    }),
+
+  toggleWish: (id: string) =>
+    apiFetch<{ wish: WishItem }>(`/api/wishes/${id}/toggle`, {
+      method: 'PATCH'
+    }),
+
+  deleteWish: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/wishes/${id}`, {
+      method: 'DELETE'
     }),
 
   downloadBackup: async () => {

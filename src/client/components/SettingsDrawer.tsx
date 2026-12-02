@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { Bell, Download, KeyRound, Save, UserCheck, X } from 'lucide-react';
+import { Bell, Download, KeyRound, LogOut, Save, UserCheck, X } from 'lucide-react';
 import type { CoupleSettings, PartnerProfile, PartnerRole } from '../../shared/types.js';
-import { api, setStoredPasscode, setStoredRole } from '../lib/api.js';
+import { api, clearAuthSession, setStoredPasscode, setStoredRole } from '../lib/api.js';
 import { processImageFile } from '../lib/mediaUtils.js';
 
 interface SettingsDrawerProps {
@@ -12,6 +12,7 @@ interface SettingsDrawerProps {
   partners: { him: PartnerProfile; her: PartnerProfile };
   onSaved: () => Promise<void>;
   onSwitchRole: (role: PartnerRole) => void;
+  onLogout: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -32,8 +33,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   partners,
   onSaved,
   onSwitchRole,
+  onLogout,
   onToast
 }) => {
+  const isLocalDev =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const [houseName, setHouseName] = useState(settings.houseName);
   const [anniversaryDate, setAnniversaryDate] = useState(settings.anniversaryDate);
   const [nextMeetDate, setNextMeetDate] = useState(settings.nextMeetDate || '');
@@ -233,18 +238,44 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             </button>
           </div>
 
+          {isLocalDev && (
+            <button
+              className="btn-soft"
+              style={{ fontSize: 13, justifyContent: 'center' }}
+              onClick={() => {
+                const next: PartnerRole = myRole === 'him' ? 'her' : 'him';
+                setStoredRole(next);
+                onSwitchRole(next);
+                onToast(`已切换为 ${partners[next].nickname} 的视角`);
+              }}
+            >
+              <UserCheck size={14} />
+              切换当前设备身份（仅本地测试可见）
+            </button>
+          )}
+
           <button
-            className="btn-soft"
-            style={{ fontSize: 13, justifyContent: 'center' }}
+            type="button"
+            style={{
+              marginTop: 4,
+              padding: '8px',
+              fontSize: 12,
+              color: 'var(--ink-muted)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5
+            }}
             onClick={() => {
-              const next: PartnerRole = myRole === 'him' ? 'her' : 'him';
-              setStoredRole(next);
-              onSwitchRole(next);
-              onToast(`已切换为 ${partners[next].nickname} 的视角`);
+              if (window.confirm('退出后需要重新输入恋爱暗号并认领身份，确定退出吗？')) {
+                clearAuthSession();
+                onClose();
+                onLogout();
+              }
             }}
           >
-            <UserCheck size={14} />
-            切换当前设备身份（测试双视角）
+            <LogOut size={13} />
+            退出小屋（重新输入暗号）
           </button>
         </div>
       </div>

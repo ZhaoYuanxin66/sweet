@@ -11,11 +11,14 @@ export const Lightbox: React.FC<LightboxProps> = ({ src, caption, onClose }) => 
   if (!src) return null;
   return (
     <div
+      className="lightbox-overlay"
       onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(24, 18, 15, 0.9)',
+        background: 'rgba(24, 18, 15, 0.88)',
+        backdropFilter: 'blur(6px)',
+        WebkitBackdropFilter: 'blur(6px)',
         zIndex: 130,
         display: 'flex',
         flexDirection: 'column',
@@ -46,6 +49,7 @@ export const Lightbox: React.FC<LightboxProps> = ({ src, caption, onClose }) => 
         </button>
       </div>
       <img
+        className="lightbox-img"
         src={src}
         alt={caption || '高清照片'}
         onClick={(e) => e.stopPropagation()}

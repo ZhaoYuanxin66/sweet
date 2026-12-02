@@ -6,7 +6,7 @@
     <strong>简体中文</strong> · <a href="README_EN.md">English</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.3-E07A5F?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.1.0-E07A5F?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React 19" />
     <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Hono-Dual--Mode-E36002?style=flat-square" alt="Hono" />
@@ -61,7 +61,10 @@
 - **跨机型零跑版**：画布严格锁定 `3:4` 比例，所有图层位置、宽度、旋转角与字号均采用画布百分比归一化存储，在安卓、iPhone 与电脑大屏上排版分毫不差。
 - **防误触双模式与精致工具箱**：默认「翻阅模式」防手滑误碰；点击「布置本页」即可自由添加照片（拍立得白边/圆角/邮票边/无边框）、文字（可选无底框或便签/荧光/胶囊底框、自由改字色字号）、和纸胶带与手账贴纸，切换 5 种手账纸底纹，并支持一键拍立得自动排布。
 
-### 4. 私密安全与双栖零维护架构
+### 4. 双人心愿单 · 极简治愈清单
+- **奶油手账心愿纸**：随时写下想一起完成的小事，自动标注记录者；顶部进度条实时统计实现比例，点击勾选触发温柔打勾划线与小爱心庆祝动效，并自动记录实现日期。
+
+### 5. 私密安全与双栖零维护架构
 - **恋爱暗号门锁**：服务端以 SHA-256 校验访问暗号，首次进门点选头像记住本机身份；支持 IndexedDB 本地优先秒开缓存与一键打包下载 `.zip` 全量备份（含数据库 JSON 与全部照片语音）。
 - **双栖可移植后端**：基于 Hono + 统一存储适配层，本地与轻量云主机直接运行于 **Node.js 24 内置 `node:sqlite`**（零 C++ 编译依赖），云端可零改动部署至 **Cloudflare Workers + D1 + R2**（免费额度托管）。
 

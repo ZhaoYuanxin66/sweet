@@ -10,7 +10,8 @@ import type {
   PartnerProfile,
   PartnerRole,
   PokeRecord,
-  ScrapbookPage
+  ScrapbookPage,
+  WishItem
 } from '../shared/types.js';
 import {
   createId,
@@ -625,6 +626,62 @@ export class CloudflareD1R2Adapter implements StorageAdapter {
     await this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
   }
 
+  async listWishes(): Promise<WishItem[]> {
+    const res = await this.db
+      .prepare('SELECT id, title, is_done, done_date, created_by, created_at FROM wishes ORDER BY is_done ASC, created_at DESC')
+      .all<Record<string, unknown>>();
+    return res.results.map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      isDone: Boolean(Number(r.is_done)),
+      doneDate: (r.done_date as string | null) ?? null,
+      createdBy: r.created_by as PartnerRole,
+      createdAt: Number(r.created_at)
+    }));
+  }
+
+  async createWish(title: string, createdBy: PartnerRole): Promise<WishItem> {
+    const wish: WishItem = {
+      id: createId('wish'),
+      title: title.trim(),
+      isDone: false,
+      doneDate: null,
+      createdBy,
+      createdAt: Date.now()
+    };
+    await this.db
+      .prepare(
+        `INSERT INTO wishes (id, title, is_done, done_date, created_by, created_at)
+         VALUES (?, ?, 0, NULL, ?, ?)`
+      )
+      .bind(wish.id, wish.title, wish.createdBy, wish.createdAt)
+      .run();
+    return wish;
+  }
+
+  async toggleWish(id: string): Promise<WishItem | null> {
+    const row = await this.db
+      .prepare('SELECT id, title, is_done, done_date, created_by, created_at FROM wishes WHERE id = ?')
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!row) return null;
+    const nextDone = Number(row.is_done) ? 0 : 1;
+    const doneDate = nextDone ? new Date().toISOString().slice(0, 10) : null;
+    await this.db.prepare('UPDATE wishes SET is_done = ?, done_date = ? WHERE id = ?').bind(nextDone, doneDate, id).run();
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      isDone: Boolean(nextDone),
+      doneDate,
+      createdBy: row.created_by as PartnerRole,
+      createdAt: Number(row.created_at)
+    };
+  }
+
+  async deleteWish(id: string): Promise<void> {
+    await this.db.prepare('DELETE FROM wishes WHERE id = ?').bind(id).run();
+  }
+
   async exportBackupEntries(): Promise<BackupEntry[]> {
     const encoder = new TextEncoder();
     const snapshot = {
@@ -634,6 +691,7 @@ export class CloudflareD1R2Adapter implements StorageAdapter {
       pokes: await this.listPokes(1000),
       dailyPosts: await this.listDailyPosts(1000),
       meetups: await this.listMeetups(),
+      wishes: await this.listWishes(),
       scrapbookPagesByMeetup: {} as Record<string, ScrapbookPage[]>
     };
     for (const m of snapshot.meetups) {

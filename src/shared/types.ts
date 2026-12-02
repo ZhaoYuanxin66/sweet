@@ -153,6 +153,15 @@ export interface PokeRecord {
   createdAt: number;
 }
 
+export interface WishItem {
+  id: string;
+  title: string;
+  isDone: boolean;
+  doneDate?: string | null;
+  createdBy: PartnerRole;
+  createdAt: number;
+}
+
 export interface BootstrapPayload {
   settings: CoupleSettings;
   partners: {
@@ -162,6 +171,7 @@ export interface BootstrapPayload {
   recentPokes: PokeRecord[];
   dailyPosts: DailyPost[];
   meetups: Meetup[];
+  wishes: WishItem[];
   distanceKm: number | null;
   isReunited: boolean;
 }

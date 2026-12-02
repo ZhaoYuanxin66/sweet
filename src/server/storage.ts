@@ -10,7 +10,8 @@ import type {
   PartnerProfile,
   PartnerRole,
   PokeRecord,
-  ScrapbookPage
+  ScrapbookPage,
+  WishItem
 } from '../shared/types.js';
 
 export interface StoredMediaObject {
@@ -97,6 +98,11 @@ export interface StorageAdapter {
   savePushSubscription(endpoint: string, role: PartnerRole, subJson: string): Promise<void>;
   listPushSubscriptions(targetRole?: PartnerRole): Promise<Array<{ endpoint: string; role: PartnerRole; subJson: string }>>;
   deletePushSubscription(endpoint: string): Promise<void>;
+
+  listWishes(): Promise<WishItem[]>;
+  createWish(title: string, createdBy: PartnerRole): Promise<WishItem>;
+  toggleWish(id: string): Promise<WishItem | null>;
+  deleteWish(id: string): Promise<void>;
 
   exportBackupEntries(): Promise<BackupEntry[]>;
 }
