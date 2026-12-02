@@ -58,12 +58,14 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
   const [uploading, setUploading] = useState(false);
   const [showTextModal, setShowTextModal] = useState(false);
   const [textDraft, setTextDraft] = useState('');
+  const [textBgDraft, setTextBgDraft] = useState<TextBgStyle>('none');
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   const [showPaperPicker, setShowPaperPicker] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const restoringScrollRef = useRef(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -104,6 +106,25 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
     setSelectedId(null);
     onEditingChange(next);
   };
+
+  // Restore horizontal scroll position to currentIdx whenever returning to reading mode
+  useEffect(() => {
+    if (editing || loading) return;
+    const el = scrollerRef.current;
+    if (!el || pages.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(currentIdx, pages.length - 1));
+    restoringScrollRef.current = true;
+    const rafId = window.requestAnimationFrame(() => {
+      const slot = el.children[safeIdx] as HTMLElement | undefined;
+      if (slot) {
+        el.scrollTo({ left: slot.offsetLeft - el.offsetLeft, behavior: 'instant' as ScrollBehavior });
+      }
+      window.setTimeout(() => {
+        restoringScrollRef.current = false;
+      }, 120);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [editing, loading, pages.length]);
 
   const currentPage = pages[currentIdx];
 
@@ -214,7 +235,9 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
     if (editingTextId) {
       updateCurrentPage((p) => ({
         ...p,
-        items: p.items.map((it) => (it.id === editingTextId && it.type === 'text' ? { ...it, text: textDraft } : it))
+        items: p.items.map((it) =>
+          it.id === editingTextId && it.type === 'text' ? { ...it, text: textDraft, bgStyle: textBgDraft } : it
+        )
       }));
     } else {
       const maxZ = currentPage.items.reduce((m, it) => Math.max(m, it.zIndex), 0);
@@ -224,7 +247,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
         text: textDraft.trim(),
         color: '#3D322C',
         fontScale: 4.2,
-        bgStyle: 'note',
+        bgStyle: textBgDraft,
         align: 'left',
         x: 16,
         y: 26,
@@ -236,6 +259,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       setSelectedId(item.id);
     }
     setTextDraft('');
+    setTextBgDraft('none');
     setEditingTextId(null);
     setShowTextModal(false);
   };
@@ -294,7 +318,10 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
     setCurrentIdx(idx);
     const el = scrollerRef.current;
     if (el) {
-      el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+      const slot = el.children[idx] as HTMLElement | undefined;
+      if (slot) {
+        el.scrollTo({ left: slot.offsetLeft - el.offsetLeft, behavior: 'smooth' });
+      }
     }
   };
 
@@ -340,12 +367,21 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
             ref={scrollerRef}
             className="scrapbook-scroller"
             onScroll={(e) => {
+              if (restoringScrollRef.current) return;
               const el = e.currentTarget;
-              if (el.clientWidth > 0) {
-                const idx = Math.round(el.scrollLeft / el.clientWidth);
-                if (idx !== currentIdx && idx >= 0 && idx < pages.length) {
-                  setCurrentIdx(idx);
+              const scrollLeft = el.scrollLeft;
+              let closestIdx = currentIdx;
+              let minDist = Infinity;
+              for (let i = 0; i < el.children.length; i++) {
+                const slot = el.children[i] as HTMLElement;
+                const dist = Math.abs(slot.offsetLeft - el.offsetLeft - scrollLeft);
+                if (dist < minDist) {
+                  minDist = dist;
+                  closestIdx = i;
                 }
+              }
+              if (closestIdx !== currentIdx && closestIdx >= 0 && closestIdx < pages.length) {
+                setCurrentIdx(closestIdx);
               }
             }}
           >
@@ -468,6 +504,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
                       onClick={() => {
                         setEditingTextId(selectedItem.id);
                         setTextDraft(selectedItem.text);
+                        setTextBgDraft(selectedItem.bgStyle);
                         setShowTextModal(true);
                       }}
                     >
@@ -487,14 +524,14 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
                     >
                       A+
                     </button>
-                    {(['note', 'tape', 'pill', 'none'] as TextBgStyle[]).map((bg) => (
+                    {(['none', 'note', 'tape', 'pill'] as TextBgStyle[]).map((bg) => (
                       <button
                         key={bg}
                         className={selectedItem.bgStyle === bg ? 'btn-primary' : 'btn-soft'}
                         style={{ padding: '4px 9px', fontSize: 12 }}
                         onClick={() => updateSelectedItem({ bgStyle: bg })}
                       >
-                        {bg === 'note' ? '便签' : bg === 'tape' ? '荧光底' : bg === 'pill' ? '胶囊' : '纯字'}
+                        {bg === 'none' ? '无底框' : bg === 'note' ? '便签底框' : bg === 'tape' ? '荧光底' : '胶囊'}
                       </button>
                     ))}
                   </div>
@@ -538,6 +575,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
               onClick={() => {
                 setEditingTextId(null);
                 setTextDraft('');
+                setTextBgDraft('none');
                 setShowTextModal(true);
               }}
             >
@@ -641,6 +679,20 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
               onChange={(e) => setTextDraft(e.target.value)}
               autoFocus
             />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>底框样式：</span>
+              {(['none', 'note', 'tape', 'pill'] as TextBgStyle[]).map((bg) => (
+                <button
+                  key={bg}
+                  type="button"
+                  className={textBgDraft === bg ? 'btn-primary' : 'btn-soft'}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => setTextBgDraft(bg)}
+                >
+                  {bg === 'none' ? '无底框' : bg === 'note' ? '便签底框' : bg === 'tape' ? '荧光底' : '胶囊'}
+                </button>
+              ))}
+            </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
               <button className="btn-soft" onClick={() => setShowTextModal(false)}>
                 取消
