@@ -1,0 +1,23 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.wrangler/
+
+# 本地私密数据（照片、语音、SQLite 数据库与 VAPID 密钥严禁入库）
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# 本地环境与私密配置
+.env
+.env.*
+.dev.vars
+wrangler.local.toml
+
+# 编辑器与系统临时文件
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

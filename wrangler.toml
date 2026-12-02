@@ -1,0 +1,18 @@
+name = "sweet-couple-pwa"
+main = "src/server/worker-entry.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist/client"
+binding = "ASSETS"
+
+# 部署到 Cloudflare 前，请按手册创建 D1 与 R2 后把下方 ID 替换为你自己的 ID
+[[d1_databases]]
+binding = "DB"
+database_name = "sweet-db"
+database_id = "YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "sweet-media"
