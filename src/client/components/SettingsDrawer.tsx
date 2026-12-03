@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Bell, Download, KeyRound, LogOut, Save, UserCheck, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, Download, KeyRound, LogOut, MessageSquareHeart, Save, UserCheck, X } from 'lucide-react';
 import type { CoupleSettings, PartnerProfile, PartnerRole } from '../../shared/types.js';
 import { api, clearAuthSession, setStoredPasscode, setStoredRole } from '../lib/api.js';
 import { processImageFile } from '../lib/mediaUtils.js';
@@ -46,7 +46,24 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [myNickname, setMyNickname] = useState(partners[myRole].nickname);
   const [newPasscode, setNewPasscode] = useState('');
   const [saving, setSaving] = useState(false);
+  const [wechatProvider, setWechatProvider] = useState<'pushplus' | 'serverchan'>('pushplus');
+  const [wechatToken, setWechatToken] = useState('');
+  const [wechatConfigured, setWechatConfigured] = useState(false);
+  const [wechatMasked, setWechatMasked] = useState('');
+  const [wechatSaving, setWechatSaving] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    api
+      .getWechatPush(myRole)
+      .then((res) => {
+        setWechatConfigured(res.configured);
+        setWechatProvider(res.provider);
+        setWechatMasked(res.maskedToken);
+      })
+      .catch(() => {});
+  }, [open, myRole]);
 
   if (!open) return null;
 
@@ -127,8 +144,39 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       await api.subscribePush(myRole, sub.toJSON());
       await api.testPush(myRole);
       onToast('提醒已开启，已发送一条测试通知 🔔');
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      const msg = err instanceof Error ? err.message : '';
+      if (name === 'AbortError' || msg.includes('push service')) {
+        onToast('国行安卓未连通谷歌推送服务，请使用下方「微信消息提醒」更稳哦');
+      } else if (name === 'NotAllowedError') {
+        onToast('未授予通知权限，请在系统设置中允许通知');
+      } else {
+        onToast(`开启通知失败：${msg || '请使用下方微信消息提醒'}`);
+      }
+    }
+  };
+
+  const handleSaveWechatPush = async () => {
+    setWechatSaving(true);
+    try {
+      const res = await api.saveWechatPush(myRole, wechatProvider, wechatToken.trim(), true);
+      setWechatConfigured(res.configured);
+      if (!res.configured) {
+        setWechatMasked('');
+        onToast('已关闭微信消息提醒');
+      } else if (res.testResult?.sent) {
+        setWechatToken('');
+        const refreshed = await api.getWechatPush(myRole);
+        setWechatMasked(refreshed.maskedToken);
+        onToast('微信提醒已开通，快去微信看测试消息 🔔');
+      } else {
+        onToast(`Token 已保存，但测试发送失败：${res.testResult?.error || '请检查 Token 是否正确'}`);
+      }
     } catch {
-      onToast('开启通知失败，请确认使用 HTTPS 或已添加到桌面');
+      onToast('保存微信提醒失败');
+    } finally {
+      setWechatSaving(false);
     }
   };
 
@@ -228,7 +276,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 6 }}>
             <button className="btn-soft" onClick={handleEnablePush} style={{ fontSize: 13 }}>
               <Bell size={14} />
-              开启手机提醒
+              系统通知（iPhone）
             </button>
             <button
               className="btn-soft"
@@ -245,6 +293,77 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               <Download size={14} />
               一键打包备份
             </button>
+          </div>
+
+          {/* WeChat Push Channel (Ideal for Domestic Android & iPhone) */}
+          <div
+            style={{
+              background: '#FAF5EC',
+              borderRadius: 16,
+              padding: 12,
+              border: '1px solid var(--border-warm)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <MessageSquareHeart size={15} color="var(--accent-peach)" />
+                微信消息提醒（国行安卓推荐）
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: wechatConfigured ? '#3E6E58' : 'var(--ink-muted)'
+                }}
+              >
+                {wechatConfigured ? `已绑定 ${wechatMasked}` : '未绑定'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={wechatProvider === 'pushplus' ? 'btn-primary' : 'btn-soft'}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => setWechatProvider('pushplus')}
+              >
+                PushPlus（免费推荐）
+              </button>
+              <button
+                type="button"
+                className={wechatProvider === 'serverchan' ? 'btn-primary' : 'btn-soft'}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => setWechatProvider('serverchan')}
+              >
+                Server酱
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input-warm"
+                style={{ padding: '7px 10px', fontSize: 13, background: '#FFFDF9' }}
+                placeholder={
+                  wechatProvider === 'pushplus'
+                    ? '粘贴 PushPlus Token（留空点保存可关闭）'
+                    : '粘贴 Server酱 SendKey（留空可关闭）'
+                }
+                value={wechatToken}
+                onChange={(e) => setWechatToken(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '7px 12px', fontSize: 12, flexShrink: 0 }}
+                disabled={wechatSaving}
+                onClick={handleSaveWechatPush}
+              >
+                {wechatSaving ? '测试中' : '保存并测试'}
+              </button>
+            </div>
           </div>
 
           {isLocalDev && (

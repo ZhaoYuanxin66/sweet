@@ -168,58 +168,140 @@ interface PushSubPayload {
   };
 }
 
+export interface WechatPushConfig {
+  provider: 'pushplus' | 'serverchan';
+  token: string;
+}
+
+export async function getWechatPushConfig(storage: StorageAdapter, role: PartnerRole): Promise<WechatPushConfig | null> {
+  const raw = await storage.getMeta(`wechat_push_${role}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<WechatPushConfig>;
+    if ((parsed.provider === 'pushplus' || parsed.provider === 'serverchan') && parsed.token?.trim()) {
+      return { provider: parsed.provider, token: parsed.token.trim() };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function saveWechatPushConfig(
+  storage: StorageAdapter,
+  role: PartnerRole,
+  config: WechatPushConfig | null
+): Promise<void> {
+  if (!config || !config.token.trim()) {
+    await storage.setMeta(`wechat_push_${role}`, '');
+    return;
+  }
+  await storage.setMeta(
+    `wechat_push_${role}`,
+    JSON.stringify({ provider: config.provider, token: config.token.trim() })
+  );
+}
+
+export async function sendWechatPush(
+  storage: StorageAdapter,
+  targetRole: PartnerRole,
+  payload: { title: string; body: string; url?: string }
+): Promise<{ sent: boolean; error?: string }> {
+  const cfg = await getWechatPushConfig(storage, targetRole);
+  if (!cfg) return { sent: false };
+
+  try {
+    if (cfg.provider === 'pushplus') {
+      const content = `${payload.body}<br/><br/><a href="https://hhzls.icu">👉 点击打开 Sweet 小屋</a>`;
+      const res = await fetch('https://www.pushplus.plus/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: cfg.token,
+          title: payload.title,
+          content,
+          template: 'html'
+        })
+      });
+      const json = (await res.json().catch(() => ({}))) as { code?: number; msg?: string };
+      if (res.ok && json.code === 200) return { sent: true };
+      return { sent: false, error: json.msg || `HTTP ${res.status}` };
+    } else {
+      const desp = `${payload.body}\n\n[👉 点击打开 Sweet 小屋](https://hhzls.icu)`;
+      const res = await fetch(`https://sctapi.ftqq.com/${encodeURIComponent(cfg.token)}.send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: payload.title,
+          desp
+        })
+      });
+      const json = (await res.json().catch(() => ({}))) as { code?: number; message?: string };
+      if (res.ok && json.code === 0) return { sent: true };
+      return { sent: false, error: json.message || `HTTP ${res.status}` };
+    }
+  } catch (err) {
+    return { sent: false, error: err instanceof Error ? err.message : '网络请求失败' };
+  }
+}
+
 export async function sendWebPushNotification(
   storage: StorageAdapter,
   targetRole: PartnerRole,
   payload: { title: string; body: string; url?: string }
-): Promise<{ sent: number; failed: number }> {
+): Promise<{ sent: number; failed: number; wechatSent: boolean; wechatError?: string }> {
   let sent = 0;
   let failed = 0;
+
+  const wechatPromise = sendWechatPush(storage, targetRole, payload);
+
   try {
     const keys = await ensureVapidKeys(storage);
     const subs = await storage.listPushSubscriptions(targetRole);
-    if (subs.length === 0) return { sent: 0, failed: 0 };
+    if (subs.length > 0) {
+      const plaintext = new TextEncoder().encode(JSON.stringify(payload));
 
-    const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+      await Promise.all(
+        subs.map(async (item) => {
+          try {
+            const sub = JSON.parse(item.subJson) as PushSubPayload;
+            if (!sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) return;
 
-    await Promise.all(
-      subs.map(async (item) => {
-        try {
-          const sub = JSON.parse(item.subJson) as PushSubPayload;
-          if (!sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) return;
+            const endpointUrl = new URL(sub.endpoint);
+            const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
+            const jwt = await createVapidJwt(audience, 'mailto:sweet@hhzls.icu', keys);
+            const encrypted = await encryptPushPayload(plaintext, sub.keys.p256dh, sub.keys.auth);
 
-          const endpointUrl = new URL(sub.endpoint);
-          const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
-          const jwt = await createVapidJwt(audience, 'mailto:sweet@hhzls.icu', keys);
-          const encrypted = await encryptPushPayload(plaintext, sub.keys.p256dh, sub.keys.auth);
+            const res = await fetch(sub.endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `vapid t=${jwt}, k=${keys.publicKey}`,
+                'Content-Encoding': 'aes128gcm',
+                'Content-Type': 'application/octet-stream',
+                TTL: '86400',
+                Urgency: 'high'
+              },
+              body: encrypted.buffer as ArrayBuffer
+            });
 
-          const res = await fetch(sub.endpoint, {
-            method: 'POST',
-            headers: {
-              Authorization: `vapid t=${jwt}, k=${keys.publicKey}`,
-              'Content-Encoding': 'aes128gcm',
-              'Content-Type': 'application/octet-stream',
-              TTL: '86400',
-              Urgency: 'high'
-            },
-            body: encrypted.buffer as ArrayBuffer
-          });
-
-          if (res.ok) {
-            sent += 1;
-          } else {
-            failed += 1;
-            if (res.status === 404 || res.status === 410) {
-              await storage.deletePushSubscription(item.endpoint);
+            if (res.ok) {
+              sent += 1;
+            } else {
+              failed += 1;
+              if (res.status === 404 || res.status === 410) {
+                await storage.deletePushSubscription(item.endpoint);
+              }
             }
+          } catch {
+            failed += 1;
           }
-        } catch {
-          failed += 1;
-        }
-      })
-    );
+        })
+      );
+    }
   } catch {
     // Non-fatal
   }
-  return { sent, failed };
+
+  const wechatRes = await wechatPromise;
+  return { sent, failed, wechatSent: wechatRes.sent, wechatError: wechatRes.error };
 }

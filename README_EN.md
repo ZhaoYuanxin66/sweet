@@ -6,7 +6,7 @@
     <a href="README.md">简体中文</a> · <strong>English</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.1.1-E07A5F?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.1.2-E07A5F?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React 19" />
     <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Hono-Dual--Mode-E36002?style=flat-square" alt="Hono" />

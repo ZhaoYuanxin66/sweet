@@ -193,6 +193,20 @@ export const api = {
       body: JSON.stringify({ role })
     }),
 
+  getWechatPush: (role: PartnerRole) =>
+    apiFetch<{ configured: boolean; provider: 'pushplus' | 'serverchan'; maskedToken: string }>(
+      `/api/push/wechat/${role}`
+    ),
+
+  saveWechatPush: (role: PartnerRole, provider: 'pushplus' | 'serverchan', token: string, sendTest = true) =>
+    apiFetch<{ ok: boolean; configured: boolean; testResult?: { sent: boolean; error?: string } | null }>(
+      `/api/push/wechat/${role}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ provider, token, sendTest })
+      }
+    ),
+
   createWish: (title: string, createdBy: PartnerRole) =>
     apiFetch<{ wish: WishItem }>('/api/wishes', {
       method: 'POST',

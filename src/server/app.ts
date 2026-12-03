@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { BootstrapPayload, CanvasItem, PaperTheme, PartnerRole } from '../shared/types.js';
 import { createId, haversineKm, sha256Hex, type StorageAdapter } from './storage.js';
+import { getWechatPushConfig, saveWechatPushConfig, sendWechatPush } from './webpush.js';
 import { buildZipArchive } from './zip.js';
 
 export interface AppRuntime {
@@ -401,6 +402,46 @@ export function createSweetApp(runtime: AppRuntime): Hono {
     const role: PartnerRole = body.role === 'her' ? 'her' : 'him';
     await storage.savePushSubscription(endpoint, role, JSON.stringify(body.subscription));
     return c.json({ ok: true });
+  });
+
+  // WeChat push config (PushPlus / ServerChan) per partner role
+  app.get('/api/push/wechat/:role', async (c) => {
+    const role = c.req.param('role') as PartnerRole;
+    if (role !== 'him' && role !== 'her') return c.json({ error: 'Invalid role' }, 400);
+    const storage = runtime.getStorage();
+    const cfg = await getWechatPushConfig(storage, role);
+    if (!cfg) return c.json({ configured: false, provider: 'pushplus', maskedToken: '' });
+    const masked =
+      cfg.token.length > 8
+        ? `${cfg.token.slice(0, 4)}****${cfg.token.slice(-4)}`
+        : '****';
+    return c.json({ configured: true, provider: cfg.provider, maskedToken: masked });
+  });
+
+  app.put('/api/push/wechat/:role', async (c) => {
+    const role = c.req.param('role') as PartnerRole;
+    if (role !== 'him' && role !== 'her') return c.json({ error: 'Invalid role' }, 400);
+    const storage = runtime.getStorage();
+    const body = (await c.req.json().catch(() => ({}))) as {
+      provider?: 'pushplus' | 'serverchan';
+      token?: string;
+      sendTest?: boolean;
+    };
+    const token = (body.token ?? '').trim();
+    const provider = body.provider === 'serverchan' ? 'serverchan' : 'pushplus';
+    if (!token) {
+      await saveWechatPushConfig(storage, role, null);
+      return c.json({ ok: true, configured: false });
+    }
+    await saveWechatPushConfig(storage, role, { provider, token });
+    let testResult: { sent: boolean; error?: string } | null = null;
+    if (body.sendTest) {
+      testResult = await sendWechatPush(storage, role, {
+        title: 'Sweet 小屋微信提醒已开通 🔔',
+        body: '以后对方戳一戳、发日常或写心愿，你的微信 1 秒就会收到通知哦 ✨'
+      });
+    }
+    return c.json({ ok: true, configured: true, testResult });
   });
 
   // Send a test Web Push notification to current role's subscribed device(s)
