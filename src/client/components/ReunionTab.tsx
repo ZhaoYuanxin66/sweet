@@ -102,14 +102,14 @@ export const ReunionTab: React.FC<ReunionTabProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="paper-card washi-tape" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 700 }}>每次重逢纪念册</div>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>重逢纪念册</div>
           <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-            每次奔赴都值得做成一本专属画册，共 {meetups.length} 次重逢
+            每次奔赴都值得做成一本专属画册
           </div>
         </div>
         <button className="btn-primary" onClick={openCreate} style={{ flexShrink: 0 }}>
           <Plus size={15} />
-          新建见面
+          新建纪念册
         </button>
       </div>
 
@@ -121,7 +121,7 @@ export const ReunionTab: React.FC<ReunionTabProps> = ({
           style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}
         >
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
               <span
                 style={{
                   fontSize: 11,
@@ -129,12 +129,12 @@ export const ReunionTab: React.FC<ReunionTabProps> = ({
                   padding: '2px 8px',
                   borderRadius: 999,
                   background: 'var(--accent-sage-soft)',
-                  color: '#3E6E58'
+                  color: '#3E6E58',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3
                 }}
               >
-                第 {m.meetNumber} 次见面
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <Calendar size={11} /> {m.meetDate}
               </span>
               {m.city && (
