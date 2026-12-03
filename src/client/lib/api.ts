@@ -187,6 +187,12 @@ export const api = {
       body: JSON.stringify({ role, subscription })
     }),
 
+  testPush: (role: PartnerRole) =>
+    apiFetch<{ ok: boolean }>('/api/push/test', {
+      method: 'POST',
+      body: JSON.stringify({ role })
+    }),
+
   createWish: (title: string, createdBy: PartnerRole) =>
     apiFetch<{ wish: WishItem }>('/api/wishes', {
       method: 'POST',

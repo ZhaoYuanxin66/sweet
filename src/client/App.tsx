@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { BookHeart, Camera, Home, ListChecks, Settings, Smartphone } from 'lucide-react';
-import type { BootstrapPayload, PartnerRole } from '../shared/types.js';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BookHeart, Camera, Heart, Home, ListChecks, Settings, Smartphone, X } from 'lucide-react';
+import type { BootstrapPayload, PartnerRole, PokeRecord } from '../shared/types.js';
 import { AuthGate } from './components/AuthGate.js';
 import { DailyTab } from './components/DailyTab.js';
 import { HomeTab } from './components/HomeTab.js';
@@ -25,34 +25,88 @@ export default function App() {
   const [installOpen, setInstallOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [authError, setAuthError] = useState(false);
+  const [incomingPoke, setIncomingPoke] = useState<PokeRecord | null>(null);
+  const initializedPokeRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
+  const loadBootstrap = useCallback(async (silent = false) => {
     if (!passcode) return;
     // Read local IndexedDB cache immediately for instant first paint
-    const cached = await cacheGet<BootstrapPayload>('bootstrap');
-    if (cached && !data) {
-      setData(cached);
+    if (!silent) {
+      const cached = await cacheGet<BootstrapPayload>('bootstrap');
+      if (cached && !data) {
+        setData(cached);
+      }
     }
     try {
       const fresh = await api.bootstrap();
       setData(fresh);
       setAuthError(false);
       await cacheSet('bootstrap', fresh);
+
+      // Detect newly arrived poke from partner in real time
+      if (myRole && fresh.recentPokes.length > 0) {
+        const latest = fresh.recentPokes[0];
+        const storageKey = `sweet_last_seen_poke_${myRole}`;
+        const lastSeenId = localStorage.getItem(storageKey);
+
+        if (!initializedPokeRef.current) {
+          initializedPokeRef.current = true;
+          if (!lastSeenId) {
+            localStorage.setItem(storageKey, latest.id);
+          } else if (latest.id !== lastSeenId && latest.fromRole !== myRole) {
+            localStorage.setItem(storageKey, latest.id);
+            setIncomingPoke(latest);
+            try {
+              navigator.vibrate?.([60, 40, 60]);
+            } catch {
+              // ignore
+            }
+          }
+        } else if (latest.id !== lastSeenId) {
+          localStorage.setItem(storageKey, latest.id);
+          if (latest.fromRole !== myRole) {
+            setIncomingPoke(latest);
+            try {
+              navigator.vibrate?.([60, 40, 60]);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
     } catch (err) {
       if (err instanceof Error && err.message.includes('401')) {
         setAuthError(true);
       }
     }
-  }, [passcode]);
+  }, [passcode, myRole]);
 
   useEffect(() => {
     if (passcode) loadBootstrap();
   }, [passcode, loadBootstrap]);
+
+  // Real-time auto-sync every 4 seconds when visible (and immediate sync on returning to app)
+  useEffect(() => {
+    if (!passcode || !myRole) return;
+    const syncNow = () => {
+      if (document.visibilityState === 'visible' && !wideStudio) {
+        loadBootstrap(true);
+      }
+    };
+    const timer = window.setInterval(syncNow, 4000);
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
+    };
+  }, [passcode, myRole, wideStudio, loadBootstrap]);
 
   const refreshLocationAndWeather = useCallback(async () => {
     if (!myRole) return;
@@ -126,6 +180,46 @@ export default function App() {
   return (
     <div className={`app-shell ${wideStudio ? 'wide-studio' : ''}`}>
       {toast && <div className="toast-float">{toast}</div>}
+
+      {/* Real-time Incoming Poke Celebration Banner */}
+      {incomingPoke && (
+        <div className="poke-banner" role="alert">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+            <div className="poke-banner-icon">💌</div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#9E4B2E' }}>
+                {data.partners[incomingPoke.fromRole].nickname} 刚刚戳了戳你！
+              </div>
+              <div style={{ fontSize: 12, color: '#6E5144', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {incomingPoke.message || '此刻超级想你哦 ✨'}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button
+              className="btn-primary"
+              style={{ padding: '6px 12px', fontSize: 12 }}
+              onClick={async () => {
+                const senderName = data.partners[incomingPoke.fromRole].nickname;
+                setIncomingPoke(null);
+                await api.sendPoke(myRole, `回戳了${senderName}一下，我也想你 💗`);
+                await loadBootstrap(true);
+                showToast('已温柔回戳对方 💗');
+              }}
+            >
+              <Heart size={12} fill="currentColor" />
+              回戳
+            </button>
+            <button
+              onClick={() => setIncomingPoke(null)}
+              style={{ color: '#9E7866', padding: 4 }}
+              aria-label="关闭"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Top Header */}
       <header className="top-header">

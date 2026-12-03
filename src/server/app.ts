@@ -403,6 +403,21 @@ export function createSweetApp(runtime: AppRuntime): Hono {
     return c.json({ ok: true });
   });
 
+  // Send a test Web Push notification to current role's subscribed device(s)
+  app.post('/api/push/test', async (c) => {
+    const storage = runtime.getStorage();
+    const body = (await c.req.json().catch(() => ({}))) as { role?: PartnerRole };
+    const role: PartnerRole = body.role === 'her' ? 'her' : 'him';
+    if (runtime.notifyPartner) {
+      await runtime.notifyPartner(storage, role, {
+        title: 'Sweet 小屋提醒已开启 🔔',
+        body: '以后对方戳一戳、发日常或添心愿，你都会第一时间收到通知哦 ✨',
+        url: '/'
+      });
+    }
+    return c.json({ ok: true });
+  });
+
   // One-click full ZIP backup export
   app.get('/api/backup/export', async (c) => {
     const storage = runtime.getStorage();

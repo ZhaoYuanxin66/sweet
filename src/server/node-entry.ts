@@ -3,8 +3,8 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createSweetApp } from './app.js';
-import { ensureVapidKeys, sendNodeWebPush } from './push.js';
 import { NodeSqliteAdapter } from './storage-node.js';
+import { ensureVapidKeys, sendWebPushNotification } from './webpush.js';
 
 const storage = new NodeSqliteAdapter();
 await storage.ensureInitialized();
@@ -12,7 +12,9 @@ await ensureVapidKeys(storage);
 
 const app = createSweetApp({
   getStorage: () => storage,
-  notifyPartner: sendNodeWebPush
+  notifyPartner: async (s, role, payload) => {
+    await sendWebPushNotification(s, role, payload);
+  }
 });
 
 // Serve built client static files in production / standalone mode

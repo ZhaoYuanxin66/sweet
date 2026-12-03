@@ -111,13 +111,22 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         return;
       }
       const reg = await navigator.serviceWorker.ready;
+      const existingSub = await reg.pushManager.getSubscription();
+      if (existingSub) {
+        try {
+          await existingSub.unsubscribe();
+        } catch {
+          // ignore
+        }
+      }
       const keyBytes = urlBase64ToUint8Array(settings.vapidPublicKey);
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: keyBytes.buffer as ArrayBuffer
       });
       await api.subscribePush(myRole, sub.toJSON());
-      onToast('已开启原生消息提醒 🔔');
+      await api.testPush(myRole);
+      onToast('提醒已开启，已发送一条测试通知 🔔');
     } catch {
       onToast('开启通知失败，请确认使用 HTTPS 或已添加到桌面');
     }
