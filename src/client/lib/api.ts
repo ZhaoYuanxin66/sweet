@@ -88,6 +88,23 @@ export const api = {
       body: JSON.stringify(patch)
     }),
 
+  refreshWeatherAndLocation: (role: PartnerRole, coords?: { lat: number; lng: number } | null) =>
+    apiFetch<{
+      partners: { him: PartnerProfile; her: PartnerProfile };
+      distanceKm: number | null;
+      isReunited: boolean;
+      myUpdated: boolean;
+      otherUpdated: boolean;
+      usedGps: boolean;
+    }>('/api/weather/refresh', {
+      method: 'POST',
+      body: JSON.stringify({
+        role,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null
+      })
+    }),
+
   sendPoke: (fromRole: PartnerRole, message?: string) =>
     apiFetch<{ poke: PokeRecord }>('/api/poke', {
       method: 'POST',
@@ -169,17 +186,47 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/meetups/${id}`, { method: 'DELETE' }),
 
   getScrapbookPages: (meetupId: string) =>
-    apiFetch<{ pages: ScrapbookPage[] }>(`/api/meetups/${meetupId}/pages`),
+    apiFetch<{
+      pages: ScrapbookPage[];
+      bookUpdatedAt: number;
+      editingLock: { role: PartnerRole; updatedAt: number } | null;
+    }>(`/api/meetups/${meetupId}/pages`),
 
-  saveScrapbookPages: (
+  sendScrapbookEditingHeartbeat: (meetupId: string, role: PartnerRole, active: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/meetups/${meetupId}/editing`, {
+      method: 'POST',
+      body: JSON.stringify({ role, active })
+    }),
+
+  saveScrapbookPages: async (
     meetupId: string,
     pages: Array<{ id: string; pageIndex: number; paperTheme: PaperTheme; items: CanvasItem[]; version?: number }>,
-    updatedBy: PartnerRole
-  ) =>
-    apiFetch<{ pages: ScrapbookPage[] }>(`/api/meetups/${meetupId}/pages`, {
+    updatedBy: PartnerRole,
+    expectedUpdatedAt?: number,
+    force = false
+  ): Promise<
+    | { ok: true; pages: ScrapbookPage[]; bookUpdatedAt: number }
+    | { ok: false; conflict: true; latestPages: ScrapbookPage[]; bookUpdatedAt: number }
+  > => {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const passcode = getStoredPasscode();
+    if (passcode) headers.set('X-Couple-Passcode', passcode);
+    const res = await fetch(`/api/meetups/${meetupId}/pages`, {
       method: 'PUT',
-      body: JSON.stringify({ pages, updatedBy })
-    }),
+      headers,
+      body: JSON.stringify({ pages, updatedBy, expectedUpdatedAt, force })
+    });
+    if (res.status === 409) {
+      const data = (await res.json()) as { latestPages: ScrapbookPage[]; bookUpdatedAt: number };
+      return { ok: false, conflict: true, latestPages: data.latestPages, bookUpdatedAt: data.bookUpdatedAt };
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || `保存失败 (${res.status})`);
+    }
+    const data = (await res.json()) as { pages: ScrapbookPage[]; bookUpdatedAt: number };
+    return { ok: true, pages: data.pages, bookUpdatedAt: data.bookUpdatedAt };
+  },
 
   subscribePush: (role: PartnerRole, subscription: PushSubscriptionJSON) =>
     apiFetch<{ ok: boolean }>('/api/push/subscribe', {

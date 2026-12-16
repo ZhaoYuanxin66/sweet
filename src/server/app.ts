@@ -9,6 +9,56 @@ export interface AppRuntime {
   notifyPartner?: (storage: StorageAdapter, targetRole: PartnerRole, payload: { title: string; body: string; url?: string }) => Promise<void>;
 }
 
+function mapWmoWeatherCode(code: number): string {
+  if (code === 0) return '☀️ 晴朗';
+  if (code <= 3) return '⛅ 多云';
+  if (code <= 48) return '🌫️ 有雾';
+  if (code <= 57) return '🌦️ 毛毛雨';
+  if (code <= 67) return '🌧️ 下雨';
+  if (code <= 77) return '❄️ 下雪';
+  if (code <= 82) return '🌧️ 阵雨';
+  if (code <= 99) return '⛈️ 雷阵雨';
+  return '🌤️ 微风';
+}
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 5500): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function serverFetchWeather(lat: number, lng: number): Promise<{ weatherText: string; tempC: number } | null> {
+  try {
+    const data = await fetchJsonWithTimeout<{ current?: { temperature_2m?: number; weather_code?: number } }>(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,weather_code&timezone=auto`
+    );
+    if (data.current?.temperature_2m === undefined) return null;
+    return {
+      tempC: Math.round(data.current.temperature_2m),
+      weatherText: mapWmoWeatherCode(data.current.weather_code ?? 0)
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function serverReverseGeocode(lat: number, lng: number): Promise<string | null> {
+  try {
+    const data = await fetchJsonWithTimeout<{ city?: string; locality?: string; principalSubdivision?: string }>(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&localityLanguage=zh`
+    );
+    return data.city || data.locality || data.principalSubdivision || null;
+  } catch {
+    return null;
+  }
+}
+
 export function createSweetApp(runtime: AppRuntime): Hono {
   const app = new Hono();
 
@@ -139,6 +189,85 @@ export function createSweetApp(runtime: AppRuntime): Hono {
       partners,
       distanceKm,
       isReunited: distanceKm !== null && distanceKm < 1.0
+    });
+  });
+
+  // Independent server-side weather & location refresh:
+  // Updates caller's coords (if provided) + weather, AND refreshes partner's weather using partner's saved coords
+  app.post('/api/weather/refresh', async (c) => {
+    const storage = runtime.getStorage();
+    const body = (await c.req.json().catch(() => ({}))) as {
+      role?: PartnerRole;
+      lat?: number | null;
+      lng?: number | null;
+    };
+    const role: PartnerRole = body.role === 'her' ? 'her' : 'him';
+    const otherRole: PartnerRole = role === 'him' ? 'her' : 'him';
+    const currentPartners = await storage.getPartners();
+    const me = currentPartners[role];
+    const other = currentPartners[otherRole];
+
+    const myLat = typeof body.lat === 'number' ? body.lat : me.lat ?? null;
+    const myLng = typeof body.lng === 'number' ? body.lng : me.lng ?? null;
+
+    let myUpdated = false;
+    let otherUpdated = false;
+
+    const tasks: Promise<void>[] = [];
+
+    if (myLat != null && myLng != null) {
+      tasks.push(
+        (async () => {
+          const [cityRes, weatherRes] = await Promise.all([
+            typeof body.lat === 'number' ? serverReverseGeocode(myLat, myLng) : Promise.resolve(null),
+            serverFetchWeather(myLat, myLng)
+          ]);
+          const patch: Partial<typeof me> = { lat: myLat, lng: myLng };
+          if (cityRes) patch.city = cityRes;
+          if (weatherRes) {
+            patch.weatherText = weatherRes.weatherText;
+            patch.tempC = weatherRes.tempC;
+            myUpdated = true;
+          }
+          await storage.updatePartner(role, patch);
+        })()
+      );
+    }
+
+    if (other.lat != null && other.lng != null) {
+      tasks.push(
+        (async () => {
+          const weatherRes = await serverFetchWeather(other.lat!, other.lng!);
+          if (weatherRes) {
+            await storage.updatePartner(otherRole, {
+              weatherText: weatherRes.weatherText,
+              tempC: weatherRes.tempC
+            });
+            otherUpdated = true;
+          }
+        })()
+      );
+    }
+
+    await Promise.all(tasks);
+    const partners = await storage.getPartners();
+    let distanceKm: number | null = null;
+    if (
+      partners.him.lat != null &&
+      partners.him.lng != null &&
+      partners.her.lat != null &&
+      partners.her.lng != null
+    ) {
+      distanceKm = haversineKm(partners.him.lat, partners.him.lng, partners.her.lat, partners.her.lng);
+    }
+
+    return c.json({
+      partners,
+      distanceKm,
+      isReunited: distanceKm !== null && distanceKm < 1.0,
+      myUpdated,
+      otherUpdated,
+      usedGps: typeof body.lat === 'number'
     });
   });
 
@@ -329,14 +458,52 @@ export function createSweetApp(runtime: AppRuntime): Hono {
 
   app.get('/api/meetups/:id/pages', async (c) => {
     const storage = runtime.getStorage();
-    const pages = await storage.listScrapbookPages(c.req.param('id'));
-    return c.json({ pages });
+    const meetupId = c.req.param('id');
+    const [pages, meetups, lockRaw] = await Promise.all([
+      storage.listScrapbookPages(meetupId),
+      storage.listMeetups(),
+      storage.getMeta(`edit_lock_${meetupId}`)
+    ]);
+    const meetup = meetups.find((m) => m.id === meetupId);
+    let editingLock: { role: PartnerRole; updatedAt: number } | null = null;
+    if (lockRaw) {
+      try {
+        const parsed = JSON.parse(lockRaw) as { role: PartnerRole; updatedAt: number };
+        if (Date.now() - parsed.updatedAt < 90_000) {
+          editingLock = parsed;
+        }
+      } catch {
+        editingLock = null;
+      }
+    }
+    return c.json({
+      pages,
+      bookUpdatedAt: meetup?.updatedAt ?? 0,
+      editingLock
+    });
+  });
+
+  // Lightweight editing lock heartbeat / release
+  app.post('/api/meetups/:id/editing', async (c) => {
+    const storage = runtime.getStorage();
+    const meetupId = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as { role?: PartnerRole; active?: boolean };
+    const role: PartnerRole = body.role === 'her' ? 'her' : 'him';
+    if (body.active) {
+      await storage.setMeta(`edit_lock_${meetupId}`, JSON.stringify({ role, updatedAt: Date.now() }));
+    } else {
+      await storage.setMeta(`edit_lock_${meetupId}`, '');
+    }
+    return c.json({ ok: true });
   });
 
   app.put('/api/meetups/:id/pages', async (c) => {
     const storage = runtime.getStorage();
+    const meetupId = c.req.param('id');
     const body = (await c.req.json().catch(() => ({}))) as {
       updatedBy?: PartnerRole;
+      expectedUpdatedAt?: number;
+      force?: boolean;
       pages?: Array<{
         id: string;
         pageIndex: number;
@@ -346,8 +513,30 @@ export function createSweetApp(runtime: AppRuntime): Hono {
       }>;
     };
     const updatedBy: PartnerRole = body.updatedBy === 'her' ? 'her' : 'him';
-    const pages = await storage.saveScrapbookPages(c.req.param('id'), body.pages ?? [], updatedBy);
-    return c.json({ pages });
+
+    // Optimistic concurrency check to prevent two partners overwriting each other
+    if (typeof body.expectedUpdatedAt === 'number' && !body.force) {
+      const meetups = await storage.listMeetups();
+      const meetup = meetups.find((m) => m.id === meetupId);
+      if (meetup && meetup.updatedAt > body.expectedUpdatedAt) {
+        const latestPages = await storage.listScrapbookPages(meetupId);
+        return c.json(
+          {
+            conflict: true,
+            error: '对方刚刚更新了这本手账',
+            latestPages,
+            bookUpdatedAt: meetup.updatedAt
+          },
+          409
+        );
+      }
+    }
+
+    const pages = await storage.saveScrapbookPages(meetupId, body.pages ?? [], updatedBy);
+    await storage.setMeta(`edit_lock_${meetupId}`, '');
+    const meetups = await storage.listMeetups();
+    const meetup = meetups.find((m) => m.id === meetupId);
+    return c.json({ pages, bookUpdatedAt: meetup?.updatedAt ?? Date.now() });
   });
 
   // Wishes (Simple shared wishlist)

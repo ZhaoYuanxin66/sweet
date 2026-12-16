@@ -11,7 +11,9 @@ interface ScrapbookCanvasProps {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onChangeItems: (next: CanvasItem[]) => void;
+  onBeforeMutate?: () => void;
   onPreviewPhoto?: (url: string, caption?: string) => void;
+  fullScreen?: boolean;
 }
 
 export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
@@ -21,7 +23,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   selectedId,
   onSelect,
   onChangeItems,
-  onPreviewPhoto
+  onBeforeMutate,
+  onPreviewPhoto,
+  fullScreen = false
 }) => {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(360);
@@ -55,8 +59,13 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     const startY = e.clientY;
     const origX = item.x;
     const origY = item.y;
+    let mutated = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (!mutated) {
+        mutated = true;
+        onBeforeMutate?.();
+      }
       const dxPct = ((ev.clientX - startX) / rect.width) * 100;
       const dyPct = ((ev.clientY - startY) / rect.height) * 100;
       updateItem(item.id, {
@@ -82,8 +91,13 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     const rect = frame.getBoundingClientRect();
     const startX = e.clientX;
     const origWidth = item.width;
+    let mutated = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (!mutated) {
+        mutated = true;
+        onBeforeMutate?.();
+      }
       const dxPct = ((ev.clientX - startX) / rect.width) * 100;
       updateItem(item.id, {
         width: Math.max(10, Math.min(96, Math.round((origWidth + dxPct) * 10) / 10))
@@ -105,8 +119,13 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     const boxRect = boxEl.getBoundingClientRect();
     const cx = boxRect.left + boxRect.width / 2;
     const cy = boxRect.top + boxRect.height / 2;
+    let mutated = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (!mutated) {
+        mutated = true;
+        onBeforeMutate?.();
+      }
       const angleRad = Math.atan2(ev.clientY - cy, ev.clientX - cx);
       const deg = Math.round((angleRad * 180) / Math.PI + 90);
       updateItem(item.id, { rotation: deg });
@@ -127,6 +146,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     <div
       ref={frameRef}
       className={`scrapbook-canvas-frame paper-theme-${paperTheme} ${editing ? 'editing' : ''}`}
+      style={
+        fullScreen
+          ? {
+              width: 'min(96vw, calc(82dvh * 0.75))',
+              maxWidth: 'none',
+              borderRadius: 14
+            }
+          : undefined
+      }
       onClick={() => editing && onSelect(null)}
     >
       {sorted.map((item) => {

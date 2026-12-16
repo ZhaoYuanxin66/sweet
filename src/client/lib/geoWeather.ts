@@ -43,6 +43,20 @@ export async function reverseGeocodeCity(lat: number, lng: number): Promise<stri
   return data.city || data.locality || data.principalSubdivision || '我的城市';
 }
 
+export function getQuickGpsCoords(timeoutMs = 5000): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    if (!('geolocation' in navigator)) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60 * 1000 }
+    );
+  });
+}
+
 export function locateAndFetchWeather(): Promise<GeoWeatherResult> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {

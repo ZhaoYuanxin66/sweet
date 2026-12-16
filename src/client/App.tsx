@@ -9,7 +9,7 @@ import { ReunionTab } from './components/ReunionTab.js';
 import { SettingsDrawer } from './components/SettingsDrawer.js';
 import { WishlistTab } from './components/WishlistTab.js';
 import { api, getStoredPasscode, getStoredRole } from './lib/api.js';
-import { locateAndFetchWeather } from './lib/geoWeather.js';
+import { getQuickGpsCoords } from './lib/geoWeather.js';
 import { cacheGet, cacheSet } from './lib/localCache.js';
 
 type TabKey = 'home' | 'daily' | 'reunion' | 'wishes';
@@ -90,6 +90,15 @@ export default function App() {
     if (passcode) loadBootstrap();
   }, [passcode, loadBootstrap]);
 
+  // Auto-dismiss incoming poke banner after 4.5 seconds so it never lingers on screen
+  useEffect(() => {
+    if (!incomingPoke) return;
+    const timer = window.setTimeout(() => {
+      setIncomingPoke((cur) => (cur?.id === incomingPoke.id ? null : cur));
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [incomingPoke]);
+
   // Real-time auto-sync every 4 seconds when visible (and immediate sync on returning to app)
   useEffect(() => {
     if (!passcode || !myRole) return;
@@ -108,40 +117,49 @@ export default function App() {
     };
   }, [passcode, myRole, wideStudio, loadBootstrap]);
 
-  const refreshLocationAndWeather = useCallback(async () => {
-    if (!myRole) return;
-    setLocating(true);
-    try {
-      const geo = await locateAndFetchWeather();
-      const res = await api.updatePartner(myRole, {
-        lat: geo.lat,
-        lng: geo.lng,
-        city: geo.city,
-        weatherText: geo.weatherText,
-        tempC: geo.tempC
-      });
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              partners: res.partners,
-              distanceKm: res.distanceKm,
-              isReunited: res.isReunited
-            }
-          : prev
-      );
-    } catch {
-      // Quietly keep last saved location & weather if GPS unavailable
-    } finally {
-      setLocating(false);
-    }
-  }, [myRole]);
+  const initialGeoDoneRef = useRef(false);
+
+  const refreshLocationAndWeather = useCallback(
+    async (manual = false) => {
+      if (!myRole) return;
+      setLocating(true);
+      try {
+        const coords = await getQuickGpsCoords(5000);
+        const res = await api.refreshWeatherAndLocation(myRole, coords);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                partners: res.partners,
+                distanceKm: res.distanceKm,
+                isReunited: res.isReunited
+              }
+            : prev
+        );
+        if (manual) {
+          if (res.usedGps) {
+            showToast('已更新最新位置与双城天气 ✨');
+          } else if (res.myUpdated || res.otherUpdated) {
+            showToast('定位未响应，已按上次位置更新双城实时天气 🌤️');
+          } else {
+            showToast('请先允许定位权限，或点击城市名手动设置');
+          }
+        }
+      } catch {
+        if (manual) showToast('刷新失败，请检查网络连接');
+      } finally {
+        setLocating(false);
+      }
+    },
+    [myRole, showToast]
+  );
 
   useEffect(() => {
-    if (passcode && myRole && data) {
-      refreshLocationAndWeather();
+    if (passcode && myRole && data && !initialGeoDoneRef.current) {
+      initialGeoDoneRef.current = true;
+      refreshLocationAndWeather(false);
     }
-  }, [passcode, myRole]);
+  }, [passcode, myRole, data, refreshLocationAndWeather]);
 
   if (!passcode || authError) {
     return (
@@ -249,7 +267,7 @@ export default function App() {
             distanceKm={data.distanceKm}
             isReunited={data.isReunited}
             locating={locating}
-            onRefreshLocation={refreshLocationAndWeather}
+            onRefreshLocation={() => refreshLocationAndWeather(true)}
             onUpdateStatus={async (emoji, text) => {
               await api.updatePartner(myRole, { statusEmoji: emoji, statusText: text });
               await loadBootstrap();

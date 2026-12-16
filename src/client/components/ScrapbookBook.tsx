@@ -1,21 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpDown,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   ImagePlus,
   Layers,
+  Maximize2,
   Plus,
   Sparkles,
   Sticker,
   Trash2,
-  Type
+  Type,
+  Undo2,
+  X
 } from 'lucide-react';
 import type {
   CanvasItem,
   Meetup,
-  PaperTheme,
   PartnerRole,
   PhotoFrameStyle,
   ScrapbookPage,
@@ -36,10 +41,19 @@ interface ScrapbookBookProps {
   onToast: (msg: string) => void;
 }
 
+interface HistorySnapshot {
+  pages: ScrapbookPage[];
+  currentIdx: number;
+}
+
 const TEXT_COLORS = ['#3D322C', '#E07A5F', '#5E7C6D', '#B06A4B', '#4B6382', '#FFFFFF'];
 
 function makeClientId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function clonePages(pages: ScrapbookPage[]): ScrapbookPage[] {
+  return JSON.parse(JSON.stringify(pages)) as ScrapbookPage[];
 }
 
 export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
@@ -50,9 +64,12 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
   onToast
 }) => {
   const [pages, setPages] = useState<ScrapbookPage[]>([]);
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState<number>(0);
+  const [partnerEditingRole, setPartnerEditingRole] = useState<PartnerRole | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [editing, setEditing] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -63,8 +80,14 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   const [showPaperPicker, setShowPaperPicker] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [conflictState, setConflictState] = useState<{
+    latestPages: ScrapbookPage[];
+    bookUpdatedAt: number;
+  } | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const fullScrollerRef = useRef<HTMLDivElement | null>(null);
   const restoringScrollRef = useRef(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -74,6 +97,12 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       try {
         const res = await api.getScrapbookPages(meetup.id);
         if (!alive) return;
+        setBaseUpdatedAt(res.bookUpdatedAt || 0);
+        if (res.editingLock && res.editingLock.role !== myRole) {
+          setPartnerEditingRole(res.editingLock.role);
+        } else {
+          setPartnerEditingRole(null);
+        }
         if (res.pages.length > 0) {
           setPages(res.pages);
         } else {
@@ -99,18 +128,36 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       alive = false;
       onEditingChange(false);
     };
-  }, [meetup.id]);
+  }, [meetup.id, myRole]);
+
+  // Heartbeat editing lock while in edit mode, release on exit
+  useEffect(() => {
+    if (!editing) return;
+    api.sendScrapbookEditingHeartbeat(meetup.id, myRole, true).catch(() => {});
+    const timer = window.setInterval(() => {
+      api.sendScrapbookEditingHeartbeat(meetup.id, myRole, true).catch(() => {});
+    }, 25_000);
+    return () => {
+      window.clearInterval(timer);
+      api.sendScrapbookEditingHeartbeat(meetup.id, myRole, false).catch(() => {});
+    };
+  }, [editing, meetup.id, myRole]);
 
   const toggleEditing = (next: boolean) => {
     setEditing(next);
     setSelectedId(null);
+    if (!next) {
+      setUndoStack([]);
+      setShowStickerPicker(false);
+      setShowPaperPicker(false);
+    }
     onEditingChange(next);
   };
 
-  // Restore horizontal scroll position to currentIdx whenever returning to reading mode
+  // Restore horizontal scroll position to currentIdx whenever returning to reading mode or entering fullscreen
   useEffect(() => {
     if (editing || loading) return;
-    const el = scrollerRef.current;
+    const el = fullScreen ? fullScrollerRef.current : scrollerRef.current;
     if (!el || pages.length === 0) return;
     const safeIdx = Math.max(0, Math.min(currentIdx, pages.length - 1));
     restoringScrollRef.current = true;
@@ -124,22 +171,40 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       }, 120);
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [editing, loading, pages.length]);
+  }, [editing, loading, fullScreen, pages.length]);
+
+  const pushUndoSnapshot = () => {
+    setUndoStack((prev) => [...prev.slice(-29), { pages: clonePages(pages), currentIdx }]);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setPages(last.pages);
+    setCurrentIdx(Math.max(0, Math.min(last.currentIdx, last.pages.length - 1)));
+    setSelectedId(null);
+    onToast('已撤销上一步 ↩️');
+  };
 
   const currentPage = pages[currentIdx];
 
-  const updateCurrentPage = (updater: (page: ScrapbookPage) => ScrapbookPage) => {
+  const updateCurrentPage = (updater: (page: ScrapbookPage) => ScrapbookPage, recordUndo = false) => {
+    if (recordUndo) pushUndoSnapshot();
     setPages((prev) => prev.map((p, idx) => (idx === currentIdx ? updater(p) : p)));
   };
 
   const selectedItem = currentPage?.items.find((it) => it.id === selectedId) ?? null;
 
-  const updateSelectedItem = (patch: Partial<CanvasItem>) => {
+  const updateSelectedItem = (patch: Partial<CanvasItem>, recordUndo = true) => {
     if (!selectedId) return;
-    updateCurrentPage((p) => ({
-      ...p,
-      items: p.items.map((it) => (it.id === selectedId ? ({ ...it, ...patch } as CanvasItem) : it))
-    }));
+    updateCurrentPage(
+      (p) => ({
+        ...p,
+        items: p.items.map((it) => (it.id === selectedId ? ({ ...it, ...patch } as CanvasItem) : it))
+      }),
+      recordUndo
+    );
   };
 
   const handleSaveBook = async () => {
@@ -154,11 +219,21 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
           items: p.items,
           version: p.version
         })),
-        myRole
+        myRole,
+        baseUpdatedAt,
+        false
       );
-      setPages(res.pages);
-      toggleEditing(false);
-      onToast('手账排版已保存 ✨');
+      if (!res.ok && res.conflict) {
+        setConflictState({ latestPages: res.latestPages, bookUpdatedAt: res.bookUpdatedAt });
+        return;
+      }
+      if (res.ok) {
+        setPages(res.pages);
+        setBaseUpdatedAt(res.bookUpdatedAt);
+        setPartnerEditingRole(null);
+        toggleEditing(false);
+        onToast('手账排版已保存 ✨');
+      }
     } catch {
       onToast('保存失败，请检查网络');
     } finally {
@@ -166,11 +241,61 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
     }
   };
 
+  // Merge conflict safely by appending current edited page after partner's latest pages
+  const handleMergeAppendConflict = async () => {
+    if (!conflictState || !currentPage) return;
+    setSaving(true);
+    try {
+      const appendedPage: ScrapbookPage = {
+        ...clonePages([currentPage])[0],
+        id: makeClientId('pg'),
+        pageIndex: conflictState.latestPages.length
+      };
+      const merged = [...conflictState.latestPages, appendedPage];
+      const res = await api.saveScrapbookPages(
+        meetup.id,
+        merged.map((p, idx) => ({
+          id: p.id,
+          pageIndex: idx,
+          paperTheme: p.paperTheme,
+          items: p.items,
+          version: p.version
+        })),
+        myRole,
+        conflictState.bookUpdatedAt,
+        true
+      );
+      if (res.ok) {
+        setPages(res.pages);
+        setBaseUpdatedAt(res.bookUpdatedAt);
+        setCurrentIdx(res.pages.length - 1);
+        setConflictState(null);
+        toggleEditing(false);
+        onToast('已保留双方内容，你的本页已合并为新页 ✨');
+      }
+    } catch {
+      onToast('合并保存失败，请重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLoadPartnerLatest = () => {
+    if (!conflictState) return;
+    setPages(conflictState.latestPages);
+    setBaseUpdatedAt(conflictState.bookUpdatedAt);
+    setCurrentIdx(Math.min(currentIdx, Math.max(0, conflictState.latestPages.length - 1)));
+    setConflictState(null);
+    toggleEditing(false);
+    onToast('已同步为对方最新版本');
+  };
+
   const handleAddPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length || !currentPage) return;
     setUploading(true);
     try {
+      pushUndoSnapshot();
       const maxZ = currentPage.items.reduce((m, it) => Math.max(m, it.zIndex), 0);
       const newItems: CanvasItem[] = [];
       for (let i = 0; i < files.length; i++) {
@@ -199,7 +324,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
           zIndex: maxZ + i + 1
         });
       }
-      updateCurrentPage((p) => ({ ...p, items: [...p.items, ...newItems] }));
+      updateCurrentPage((p) => ({ ...p, items: [...p.items, ...newItems] }), false);
       setSelectedId(newItems[newItems.length - 1].id);
     } catch {
       onToast('照片上传失败');
@@ -222,7 +347,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       rotation: -3,
       zIndex: maxZ + 1
     };
-    updateCurrentPage((p) => ({ ...p, items: [...p.items, item] }));
+    updateCurrentPage((p) => ({ ...p, items: [...p.items, item] }), true);
     setSelectedId(item.id);
     setShowStickerPicker(false);
   };
@@ -233,12 +358,15 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
       return;
     }
     if (editingTextId) {
-      updateCurrentPage((p) => ({
-        ...p,
-        items: p.items.map((it) =>
-          it.id === editingTextId && it.type === 'text' ? { ...it, text: textDraft, bgStyle: textBgDraft } : it
-        )
-      }));
+      updateCurrentPage(
+        (p) => ({
+          ...p,
+          items: p.items.map((it) =>
+            it.id === editingTextId && it.type === 'text' ? { ...it, text: textDraft, bgStyle: textBgDraft } : it
+          )
+        }),
+        true
+      );
     } else {
       const maxZ = currentPage.items.reduce((m, it) => Math.max(m, it.zIndex), 0);
       const item: CanvasItem = {
@@ -255,7 +383,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
         rotation: 0,
         zIndex: maxZ + 1
       };
-      updateCurrentPage((p) => ({ ...p, items: [...p.items, item] }));
+      updateCurrentPage((p) => ({ ...p, items: [...p.items, item] }), true);
       setSelectedId(item.id);
     }
     setTextDraft('');
@@ -282,11 +410,12 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
         rotation: idx % 2 === 0 ? -3 : 3
       };
     });
-    updateCurrentPage((p) => ({ ...p, items: updated }));
+    updateCurrentPage((p) => ({ ...p, items: updated }), true);
     onToast('已为你排好拍立得版式 ✨');
   };
 
   const handleAddPage = () => {
+    pushUndoSnapshot();
     const newPage: ScrapbookPage = {
       id: makeClientId('pg'),
       meetupId: meetup.id,
@@ -302,26 +431,58 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
     setSelectedId(null);
   };
 
+  const handleMovePage = (delta: -1 | 1) => {
+    const targetIdx = currentIdx + delta;
+    if (targetIdx < 0 || targetIdx >= pages.length) return;
+    pushUndoSnapshot();
+    const next = [...pages];
+    const [moved] = next.splice(currentIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    setPages(next.map((p, idx) => ({ ...p, pageIndex: idx })));
+    setCurrentIdx(targetIdx);
+    onToast(delta < 0 ? `已将本页前移至第 ${targetIdx + 1} 页` : `已将本页后移至第 ${targetIdx + 1} 页`);
+  };
+
   const handleDeletePage = () => {
     if (pages.length <= 1) {
       onToast('至少保留一页手账哦');
       return;
     }
     if (!window.confirm(`确定删除第 ${currentIdx + 1} 页吗？`)) return;
+    pushUndoSnapshot();
     const next = pages.filter((_, idx) => idx !== currentIdx);
     setPages(next);
     setCurrentIdx(Math.max(0, currentIdx - 1));
     setSelectedId(null);
   };
 
-  const scrollToPage = (idx: number) => {
-    setCurrentIdx(idx);
-    const el = scrollerRef.current;
+  const scrollToPage = (idx: number, container?: HTMLDivElement | null) => {
+    const safeIdx = Math.max(0, Math.min(idx, pages.length - 1));
+    setCurrentIdx(safeIdx);
+    const el = container ?? (fullScreen ? fullScrollerRef.current : scrollerRef.current);
     if (el) {
-      const slot = el.children[idx] as HTMLElement | undefined;
+      const slot = el.children[safeIdx] as HTMLElement | undefined;
       if (slot) {
         el.scrollTo({ left: slot.offsetLeft - el.offsetLeft, behavior: 'smooth' });
       }
+    }
+  };
+
+  const handleScrollerScroll = (el: HTMLDivElement) => {
+    if (restoringScrollRef.current) return;
+    const scrollLeft = el.scrollLeft;
+    let closestIdx = currentIdx;
+    let minDist = Infinity;
+    for (let i = 0; i < el.children.length; i++) {
+      const slot = el.children[i] as HTMLElement;
+      const dist = Math.abs(slot.offsetLeft - el.offsetLeft - scrollLeft);
+      if (dist < minDist) {
+        minDist = dist;
+        closestIdx = i;
+      }
+    }
+    if (closestIdx !== currentIdx && closestIdx >= 0 && closestIdx < pages.length) {
+      setCurrentIdx(closestIdx);
     }
   };
 
@@ -331,9 +492,29 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Partner Editing Notice */}
+      {partnerEditingRole && !editing && (
+        <div
+          style={{
+            background: '#FFF4DE',
+            border: '1px solid #E9B872',
+            borderRadius: 14,
+            padding: '8px 12px',
+            fontSize: 12,
+            color: '#8A5A2B',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6
+          }}
+        >
+          <AlertTriangle size={14} />
+          对方刚才正在布置这本手账，建议稍等对方保存后再编辑哦
+        </div>
+      )}
+
       {/* Top Book Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <button className="btn-soft" onClick={onBack} style={{ padding: '7px 12px', fontSize: 13 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <button className="btn-soft" onClick={onBack} style={{ padding: '7px 11px', fontSize: 13 }}>
           <ArrowLeft size={15} />
           目录
         </button>
@@ -348,15 +529,37 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
         </div>
 
         {!editing ? (
-          <button className="btn-primary" onClick={() => toggleEditing(true)} style={{ padding: '7px 14px', fontSize: 13 }}>
-            <Edit3 size={14} />
-            布置本页
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button
+              className="icon-btn"
+              onClick={() => setFullScreen(true)}
+              style={{ width: 34, height: 34 }}
+              title="全屏看手账"
+            >
+              <Maximize2 size={15} />
+            </button>
+            <button className="btn-primary" onClick={() => toggleEditing(true)} style={{ padding: '7px 12px', fontSize: 13 }}>
+              <Edit3 size={14} />
+              布置本页
+            </button>
+          </div>
         ) : (
-          <button className="btn-primary" onClick={handleSaveBook} disabled={saving} style={{ padding: '7px 14px', fontSize: 13 }}>
-            <Check size={14} />
-            {saving ? '保存中' : '保存'}
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button
+              className="btn-soft"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              style={{ padding: '7px 10px', fontSize: 12, opacity: undoStack.length === 0 ? 0.45 : 1 }}
+              title="撤销上一步"
+            >
+              <Undo2 size={14} />
+              撤销
+            </button>
+            <button className="btn-primary" onClick={handleSaveBook} disabled={saving} style={{ padding: '7px 13px', fontSize: 13 }}>
+              <Check size={14} />
+              {saving ? '保存中' : '保存'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -366,24 +569,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
           <div
             ref={scrollerRef}
             className="scrapbook-scroller"
-            onScroll={(e) => {
-              if (restoringScrollRef.current) return;
-              const el = e.currentTarget;
-              const scrollLeft = el.scrollLeft;
-              let closestIdx = currentIdx;
-              let minDist = Infinity;
-              for (let i = 0; i < el.children.length; i++) {
-                const slot = el.children[i] as HTMLElement;
-                const dist = Math.abs(slot.offsetLeft - el.offsetLeft - scrollLeft);
-                if (dist < minDist) {
-                  minDist = dist;
-                  closestIdx = i;
-                }
-              }
-              if (closestIdx !== currentIdx && closestIdx >= 0 && closestIdx < pages.length) {
-                setCurrentIdx(closestIdx);
-              }
-            }}
+            onScroll={(e) => handleScrollerScroll(e.currentTarget)}
           >
             {pages.map((page) => (
               <div key={page.id} className="scrapbook-page-slot">
@@ -427,7 +613,8 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
               editing={true}
               selectedId={selectedId}
               onSelect={setSelectedId}
-              onChangeItems={(nextItems) => updateCurrentPage((p) => ({ ...p, items: nextItems }))}
+              onBeforeMutate={pushUndoSnapshot}
+              onChangeItems={(nextItems) => updateCurrentPage((p) => ({ ...p, items: nextItems }), false)}
             />
           )}
 
@@ -457,10 +644,13 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
                     className="btn-soft"
                     style={{ padding: '4px 10px', fontSize: 12, color: '#C84B31' }}
                     onClick={() => {
-                      updateCurrentPage((p) => ({
-                        ...p,
-                        items: p.items.filter((it) => it.id !== selectedItem.id)
-                      }));
+                      updateCurrentPage(
+                        (p) => ({
+                          ...p,
+                          items: p.items.filter((it) => it.id !== selectedItem.id)
+                        }),
+                        true
+                      );
                       setSelectedId(null);
                     }}
                   >
@@ -489,7 +679,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
                       style={{ padding: '6px 10px', fontSize: 12 }}
                       placeholder="给拍立得底部写一句小注脚..."
                       value={selectedItem.caption || ''}
-                      onChange={(e) => updateSelectedItem({ caption: e.target.value })}
+                      onChange={(e) => updateSelectedItem({ caption: e.target.value }, false)}
                     />
                   )}
                 </div>
@@ -609,21 +799,43 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
             </button>
           </div>
 
-          {/* Page Switcher in Edit Mode */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-            {pages.map((p, idx) => (
-              <button
-                key={p.id}
-                onClick={() => {
-                  setCurrentIdx(idx);
-                  setSelectedId(null);
-                }}
-                className={idx === currentIdx ? 'btn-primary' : 'btn-soft'}
-                style={{ padding: '5px 12px', fontSize: 12 }}
-              >
-                第 {idx + 1} 页
-              </button>
-            ))}
+          {/* Page Switcher & Reorder Bar in Edit Mode */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: '100%' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+              {pages.map((p, idx) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    setCurrentIdx(idx);
+                    setSelectedId(null);
+                  }}
+                  className={idx === currentIdx ? 'btn-primary' : 'btn-soft'}
+                  style={{ padding: '5px 12px', fontSize: 12 }}
+                >
+                  第 {idx + 1} 页
+                </button>
+              ))}
+            </div>
+            {pages.length > 1 && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="btn-soft"
+                  style={{ padding: '5px 12px', fontSize: 12, opacity: currentIdx === 0 ? 0.45 : 1 }}
+                  disabled={currentIdx === 0}
+                  onClick={() => handleMovePage(-1)}
+                >
+                  <ChevronLeft size={14} /> 前移一页
+                </button>
+                <button
+                  className="btn-soft"
+                  style={{ padding: '5px 12px', fontSize: 12, opacity: currentIdx === pages.length - 1 ? 0.45 : 1 }}
+                  disabled={currentIdx === pages.length - 1}
+                  onClick={() => handleMovePage(1)}
+                >
+                  后移一页 <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
           </div>
 
           {showStickerPicker && (
@@ -642,7 +854,7 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
                 <button
                   key={t.id}
                   onClick={() => {
-                    updateCurrentPage((p) => ({ ...p, paperTheme: t.id }));
+                    updateCurrentPage((p) => ({ ...p, paperTheme: t.id }), true);
                     setShowPaperPicker(false);
                   }}
                   className={currentPage.paperTheme === t.id ? 'btn-primary' : 'btn-soft'}
@@ -663,6 +875,132 @@ export const ScrapbookBook: React.FC<ScrapbookBookProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Fullscreen Immersive Scrapbook Reader */}
+      {fullScreen && !editing && (
+        <div
+          className="lightbox-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(26, 20, 17, 0.94)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            zIndex: 120,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))',
+            paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 16px' }}>
+            <div style={{ color: '#FAF5EC', fontSize: 14, fontWeight: 700 }}>
+              {meetup.title} · 第 {currentIdx + 1} / {pages.length} 页
+            </div>
+            <button
+              onClick={() => setFullScreen(false)}
+              className="icon-btn"
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', border: 'none' }}
+              title="退出全屏"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div
+            ref={fullScrollerRef}
+            className="scrapbook-scroller"
+            style={{ padding: '6px 0', alignItems: 'center', flex: 1 }}
+            onScroll={(e) => handleScrollerScroll(e.currentTarget)}
+          >
+            {pages.map((page) => (
+              <div key={page.id} className="scrapbook-page-slot" style={{ alignItems: 'center' }}>
+                <ScrapbookCanvas
+                  paperTheme={page.paperTheme}
+                  items={page.items}
+                  editing={false}
+                  selectedId={null}
+                  onSelect={() => {}}
+                  onChangeItems={() => {}}
+                  onPreviewPhoto={(url, caption) => setLightbox({ url, caption })}
+                  fullScreen={true}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+            <button
+              className="icon-btn"
+              disabled={currentIdx === 0}
+              onClick={() => scrollToPage(currentIdx - 1, fullScrollerRef.current)}
+              style={{
+                background: 'rgba(255,255,255,0.15)',
+                color: '#fff',
+                border: 'none',
+                opacity: currentIdx === 0 ? 0.3 : 1
+              }}
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {pages.map((p, idx) => (
+                <button
+                  key={p.id}
+                  onClick={() => scrollToPage(idx, fullScrollerRef.current)}
+                  style={{
+                    width: idx === currentIdx ? 20 : 8,
+                    height: 8,
+                    borderRadius: 999,
+                    background: idx === currentIdx ? '#E07A5F' : 'rgba(255,255,255,0.35)',
+                    transition: 'all 0.2s ease'
+                  }}
+                />
+              ))}
+            </div>
+            <button
+              className="icon-btn"
+              disabled={currentIdx === pages.length - 1}
+              onClick={() => scrollToPage(currentIdx + 1, fullScrollerRef.current)}
+              style={{
+                background: 'rgba(255,255,255,0.15)',
+                color: '#fff',
+                border: 'none',
+                opacity: currentIdx === pages.length - 1 ? 0.3 : 1
+              }}
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Conflict Resolution Modal (Prevent Overwriting Partner's Work) */}
+      {conflictState && (
+        <div className="modal-backdrop">
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 17, display: 'flex', alignItems: 'center', gap: 6, color: '#9E4B2E' }}>
+              <AlertTriangle size={18} />
+              对方刚刚更新了这本手账
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+              为防止覆盖对方刚刚保存的排版，系统已暂停直接覆盖。你可以选择把你正在布置的这一页<b>追加为新的一页</b>合并保存，两边的心血都能完整留下！
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button className="btn-primary" disabled={saving} onClick={handleMergeAppendConflict}>
+                ✨ 合并保存（把我的这一页追加在后面，零丢失）
+              </button>
+              <button className="btn-soft" disabled={saving} onClick={handleLoadPartnerLatest}>
+                拉取对方最新版本（放弃我本次未保存的改动）
+              </button>
+              <button className="btn-soft" disabled={saving} onClick={() => setConflictState(null)}>
+                先留在本页继续看
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
